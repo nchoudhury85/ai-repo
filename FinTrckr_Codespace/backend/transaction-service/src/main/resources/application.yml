@@ -1,0 +1,84 @@
+server:
+  port: 8445
+  ssl:
+    enabled: true
+    key-store: classpath:certs/keystore.p12
+    key-store-password: ${SSL_KEYSTORE_PASSWORD:changeit}
+    key-store-type: PKCS12
+    key-alias: transactionservice
+  http2:
+    enabled: true
+
+spring:
+  application:
+    name: transaction-service
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/transactiondb
+    username: ${DB_USERNAME:transaction_user}
+    password: ${DB_PASSWORD:transaction_pass}
+
+  flyway:
+    enabled: true
+    # Lets an existing database that Hibernate already created (no flyway history yet) adopt
+    # migrations: it is baselined at version 0, then V1 (idempotent) and later versions run.
+    baseline-on-migrate: true
+    baseline-version: 0
+    locations: classpath:db/migration
+
+  jpa:
+    hibernate:
+      # Schema is owned by Flyway (src/main/resources/db/migration). Hibernate only checks
+      # that entities still match it, so drift fails at startup instead of at 3am.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: true
+    show-sql: false
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+app:
+  jwt:
+    # Public-key verification only: no signing secret lives in this service.
+    issuer: ${JWT_ISSUER:https://localhost:8443}
+    jwks-uri: ${JWT_JWKS_URI:https://localhost:8443/.well-known/jwks.json}
+    # Dev only: PKCS12 truststore containing auth-service's self-signed cert, so the JWKS
+    # fetch can verify TLS. Leave empty in prod (auth-service has a CA-signed cert).
+    jwks-truststore-path: ${JWT_JWKS_TRUSTSTORE_PATH:}
+    jwks-truststore-password: ${JWT_JWKS_TRUSTSTORE_PASSWORD:changeit}
+  kafka:
+    topics:
+      transaction-events: transaction.events
+  cors:
+    allowed-origin: ${FRONTEND_ORIGIN:https://localhost:3000}
+  # Categories offered by default in the UI. Not enforced server-side as a hard enum —
+  # keeping this as free text on the entity means adding a category later needs no migration,
+  # but the frontend dropdown should still pull from a known list so data stays consistent.
+  categories:
+    expense: [food, rent, travel, utilities, shopping, other]
+    income: [salary, freelance, business, gift, other]
+
+logging:
+  level:
+    org.springframework.security: INFO
+
+# --- Service registry (Eureka) -------------------------------------------------------------
+# Registers this service so the gateway can route to it by name. The registry requires basic
+# auth; set EUREKA_USER / EUREKA_PASSWORD (or EUREKA_ENABLED=false to run standalone).
+eureka:
+  client:
+    enabled: ${EUREKA_ENABLED:true}
+    service-url:
+      defaultZone: http://${EUREKA_USER:}:${EUREKA_PASSWORD:}@${EUREKA_HOST:localhost}:8761/eureka
+  instance:
+    hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
+    # This service speaks HTTPS only: advertise the secure port so the gateway uses https://.
+    secure-port-enabled: true
+    non-secure-port-enabled: false
+    secure-port: ${server.port}
+    instance-id: ${spring.application.name}:${server.port}

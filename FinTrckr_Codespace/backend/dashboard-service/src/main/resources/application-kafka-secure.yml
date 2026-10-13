@@ -1,0 +1,18 @@
+# Activate with SPRING_PROFILES_ACTIVE=kafka-secure to talk to the TLS + SASL broker
+# (kafka/docker-compose.secure.yml). Every value is required — there are no defaults, so a
+# half-configured secure setup fails at startup instead of silently falling back to plaintext.
+spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}        # e.g. localhost:9093
+    security:
+      protocol: SASL_SSL
+    ssl:
+      trust-store-location: file:${KAFKA_TRUSTSTORE_PATH}
+      trust-store-password: ${KAFKA_TRUSTSTORE_PASSWORD}
+      trust-store-type: PKCS12
+    properties:
+      sasl.mechanism: PLAIN
+      # org.apache.kafka.common.security.plain.PlainLoginModule required username="<svc>" password="<secret>";
+      sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG}
+      # Verify the broker's certificate matches the hostname we dialled.
+      ssl.endpoint.identification.algorithm: https

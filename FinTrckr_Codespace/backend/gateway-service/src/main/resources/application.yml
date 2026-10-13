@@ -1,0 +1,76 @@
+server:
+  port: 8440
+  ssl:
+    enabled: true
+    key-store: classpath:certs/keystore.p12
+    key-store-password: ${SSL_KEYSTORE_PASSWORD:changeit}
+    key-store-type: PKCS12
+    key-alias: gatewayservice
+
+spring:
+  application:
+    name: gateway-service
+  cloud:
+    gateway:
+      # Trust only certificates in this truststore when calling the HTTPS backends
+      # (dev: the three services' self-signed certs). Empty = JVM default trust (prod, CA certs).
+      httpclient:
+        ssl:
+          trust-store: ${GATEWAY_BACKEND_TRUSTSTORE:}
+          trust-store-password: ${GATEWAY_BACKEND_TRUSTSTORE_PASSWORD:changeit}
+          trust-store-type: PKCS12
+      x-forwarded:
+        # REPLACE any client-supplied X-Forwarded-For with the real peer address instead of
+        # appending to it, so downstream services can trust the first entry.
+        for-append: false
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: ${FRONTEND_ORIGIN:https://localhost:3000}
+            allowedMethods: [GET, POST, PUT, DELETE, OPTIONS]
+            allowedHeaders: [Authorization, Content-Type]
+            # Needed for the refresh-token cookie on /api/auth; the origin is a single explicit value.
+            allowCredentials: true
+            maxAge: 3600
+      default-filters:
+        # The gateway is the CORS authority. Dropping Origin stops the backends adding a second
+        # set of Access-Control-* headers (browsers reject duplicated Allow-Origin).
+        - RemoveRequestHeader=Origin
+        - DedupeResponseHeader=Access-Control-Allow-Origin Access-Control-Allow-Credentials, RETAIN_FIRST
+        - SecureHeaders
+        - name: RequestSize
+          args:
+            maxSize: 1MB
+      routes:
+        - id: auth-service
+          uri: lb://auth-service
+          predicates:
+            - Path=/api/auth/**,/oauth2/**,/login/oauth2/**,/.well-known/**
+        - id: dashboard-service
+          uri: lb://dashboard-service
+          predicates:
+            - Path=/api/dashboard/**
+        - id: transaction-service
+          uri: lb://transaction-service
+          predicates:
+            - Path=/api/transactions/**
+
+gateway:
+  rate-limit:
+    auth-per-minute: ${GATEWAY_AUTH_RATE_LIMIT:10}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://${EUREKA_USER:}:${EUREKA_PASSWORD:}@${EUREKA_HOST:localhost}:8761/eureka
+  instance:
+    hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
+    secure-port-enabled: true
+    non-secure-port-enabled: false
+    secure-port: ${server.port}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

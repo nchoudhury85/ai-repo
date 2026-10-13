@@ -1,0 +1,29 @@
+server:
+  port: 8761
+  # Dev: HTTP, loopback only. Basic-auth credentials cross this link in cleartext, so in any
+  # shared environment put the registry behind TLS (see README) and drop this binding.
+  address: ${REGISTRY_BIND_ADDRESS:127.0.0.1}
+
+spring:
+  application:
+    name: discovery-service
+
+registry:
+  user: ${EUREKA_USER:fintrckr}
+  password: ${EUREKA_PASSWORD}     # required, >= 16 chars
+
+eureka:
+  client:
+    # This is the registry itself, not a client of another one.
+    register-with-eureka: false
+    fetch-registry: false
+  server:
+    # Self-preservation is meant for flaky production networks; in dev it keeps dead instances
+    # listed for a long time and routes traffic to them.
+    enable-self-preservation: ${EUREKA_SELF_PRESERVATION:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

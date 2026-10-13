@@ -1,0 +1,126 @@
+server:
+  port: 8443
+  # Behind the gateway the public host/scheme come from X-Forwarded-*; without this the Google
+  # OAuth redirect URI would be built from the internal address.
+  forward-headers-strategy: framework
+  ssl:
+    enabled: true
+    key-store: classpath:certs/keystore.p12
+    key-store-password: ${SSL_KEYSTORE_PASSWORD:changeit}
+    key-store-type: PKCS12
+    key-alias: authservice
+  http2:
+    enabled: true
+
+spring:
+  application:
+    name: auth-service
+
+  # Only used when MAIL_ENABLED=true (otherwise links are logged in dev).
+  mail:
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/authdb
+    username: ${DB_USERNAME:auth_user}
+    password: ${DB_PASSWORD:auth_pass}
+
+  flyway:
+    enabled: true
+    # Lets an existing database that Hibernate already created (no flyway history yet) adopt
+    # migrations: it is baselined at version 0, then V1 (idempotent) and later versions run.
+    baseline-on-migrate: true
+    baseline-version: 0
+    locations: classpath:db/migration
+
+  jpa:
+    hibernate:
+      # Schema is owned by Flyway (src/main/resources/db/migration). Hibernate only checks
+      # that entities still match it, so drift fails at startup instead of at 3am.
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: true
+    show-sql: false
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: ${GOOGLE_CLIENT_ID:your-google-client-id}
+            client-secret: ${GOOGLE_CLIENT_SECRET:your-google-client-secret}
+            scope:
+              - openid
+              - profile
+              - email
+            redirect-uri: "{baseUrl}/login/oauth2/code/{registrationId}"
+        provider:
+          google:
+            authorization-uri: https://accounts.google.com/o/oauth2/v2/auth
+            token-uri: https://oauth2.googleapis.com/token
+            user-info-uri: https://www.googleapis.com/oauth2/v3/userinfo
+            user-name-attribute: sub
+
+app:
+  jwt:
+    # RS256: this service holds the PRIVATE key; other services verify via /.well-known/jwks.json.
+    # No default key on purpose — startup fails loudly rather than signing with a throwaway key.
+    issuer: ${JWT_ISSUER:https://localhost:8443}
+    private-key-path: ${JWT_PRIVATE_KEY_PATH:}   # PKCS#8 PEM file (preferred)
+    private-key: ${JWT_PRIVATE_KEY:}             # or inline PEM, "\n" for newlines
+    access-token-expiration-ms: 900000      # 15 minutes
+  refresh-token:
+    expiration-ms: 604800000  # 7 days
+  frontend-base-url: ${FRONTEND_BASE_URL:https://localhost:3000}
+  mail:
+    # false = DEV: verification links are written to the log instead of emailed.
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:no-reply@fintrckr.local}
+  admin:
+    # Comma-separated. These addresses become ROLE_ADMIN once their email is verified.
+    bootstrap-emails: ${ADMIN_BOOTSTRAP_EMAILS:}
+  cors:
+    allowed-origin: ${FRONTEND_ORIGIN:https://localhost:3000}
+  # After successful OAuth2 login, the browser is redirected here with a short-lived access
+  # token as a query param. The refresh token is NEVER put in this URL — it's set directly as
+  # an httpOnly, Secure, SameSite=Strict cookie by OAuth2LoginSuccessHandler, so it never
+  # touches browser history, server access logs, or Referer headers.
+  oauth2:
+    authorized-redirect-uri: ${FRONTEND_OAUTH_REDIRECT:https://localhost:3000/oauth2/redirect}
+  kafka:
+    topics:
+      user-registered: user.registered
+
+logging:
+  level:
+    org.springframework.security: INFO
+
+# --- Service registry (Eureka) -------------------------------------------------------------
+# Registers this service so the gateway can route to it by name. The registry requires basic
+# auth; set EUREKA_USER / EUREKA_PASSWORD (or EUREKA_ENABLED=false to run standalone).
+eureka:
+  client:
+    enabled: ${EUREKA_ENABLED:true}
+    service-url:
+      defaultZone: http://${EUREKA_USER:}:${EUREKA_PASSWORD:}@${EUREKA_HOST:localhost}:8761/eureka
+  instance:
+    hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
+    # This service speaks HTTPS only: advertise the secure port so the gateway uses https://.
+    secure-port-enabled: true
+    non-secure-port-enabled: false
+    secure-port: ${server.port}
+    instance-id: ${spring.application.name}:${server.port}

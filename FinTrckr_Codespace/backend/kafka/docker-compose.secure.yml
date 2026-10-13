@@ -1,0 +1,47 @@
+# Single-node Kafka (KRaft) with TLS + SASL/PLAIN authentication and ACL authorization.
+# DEV TEMPLATE — written from the Kafka docs and NOT run in the environment it was authored in.
+#
+#   1. ./generate-dev-certs.sh
+#   2. cp .env.example .env   and set real passwords
+#   3. docker compose -f docker-compose.secure.yml up -d
+#   4. ./setup-acls.sh        (creates topics and least-privilege ACLs)
+#
+# Only the CLIENT listener (TLS + login required) is published. The BROKER and CONTROLLER
+# listeners stay on the compose network.
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: fintrckr-kafka
+    ports:
+      - "127.0.0.1:9093:9093"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9094
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: CLIENT://:9093,BROKER://:9092,CONTROLLER://:9094
+      KAFKA_ADVERTISED_LISTENERS: CLIENT://localhost:9093,BROKER://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CLIENT:SASL_SSL,BROKER:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: BROKER
+      KAFKA_SASL_ENABLED_MECHANISMS: PLAIN
+      KAFKA_LISTENER_NAME_CLIENT_PLAIN_SASL_JAAS_CONFIG: >-
+        org.apache.kafka.common.security.plain.PlainLoginModule required
+        user_admin="${KAFKA_ADMIN_PASSWORD}"
+        user_auth-service="${KAFKA_AUTH_PASSWORD}"
+        user_transaction-service="${KAFKA_TRANSACTION_PASSWORD}"
+        user_dashboard-service="${KAFKA_DASHBOARD_PASSWORD}";
+      KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka.keystore.p12
+      KAFKA_SSL_KEYSTORE_TYPE: PKCS12
+      KAFKA_SSL_KEYSTORE_PASSWORD: ${KAFKA_STORE_PASSWORD}
+      KAFKA_SSL_KEY_PASSWORD: ${KAFKA_STORE_PASSWORD}
+      # Authorization: deny by default; only the admin may do everything, services get ACLs.
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_SUPER_USERS: User:admin
+      # Topics are created explicitly by setup-acls.sh, never implicitly by a client.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    volumes:
+      - ./secrets:/etc/kafka/secrets:ro
